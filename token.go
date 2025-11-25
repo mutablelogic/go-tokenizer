@@ -11,7 +11,7 @@ import (
 type TokenKind uint
 
 // Token is decomposed from []byte stream to represent a kind of
-// token and the vaoue of the token
+// token and the value of the token
 type Token struct {
 	Kind TokenKind
 	Val  string
@@ -52,10 +52,21 @@ const (
 	Multiply
 	Divide
 	Not
+	Backtick
+	Tilde
+	Pipe
+	Backslash
+	Underscore
+	Hash
+	At
+	Caret
+	Percent
+	Dollar
 	True
 	False
 	Null
 	Comment
+	Newline
 	EOF
 	Lowest = Equal // Lowest precedence
 )
@@ -66,27 +77,37 @@ var (
 
 	// Special characters
 	tokenKindMap = map[rune]TokenKind{
-		'.': Punkt,
-		'?': Question,
-		':': Colon,
-		';': SemiColon,
-		',': Comma,
-		'(': OpenParen,
-		')': CloseParen,
-		'[': OpenSquare,
-		']': CloseSquare,
-		'{': OpenBrace,
-		'}': CloseBrace,
-		'&': Ampersand,
-		'=': Equal,
-		'<': Less,
-		'>': Greater,
-		'!': Not,
-		'+': Plus,
-		'-': Minus,
-		'*': Multiply,
-		'/': Divide,
-		eof: EOF,
+		'.':  Punkt,
+		'?':  Question,
+		':':  Colon,
+		';':  SemiColon,
+		',':  Comma,
+		'(':  OpenParen,
+		')':  CloseParen,
+		'[':  OpenSquare,
+		']':  CloseSquare,
+		'{':  OpenBrace,
+		'}':  CloseBrace,
+		'&':  Ampersand,
+		'=':  Equal,
+		'<':  Less,
+		'>':  Greater,
+		'!':  Not,
+		'+':  Plus,
+		'-':  Minus,
+		'*':  Multiply,
+		'/':  Divide,
+		'`':  Backtick,
+		'~':  Tilde,
+		'|':  Pipe,
+		'\\': Backslash,
+		'_':  Underscore,
+		'#':  Hash,
+		'@':  At,
+		'^':  Caret,
+		'%':  Percent,
+		'$':  Dollar,
+		eof:  EOF,
 	}
 	// Reserved words
 	tokenKeywordMap = map[string]TokenKind{
@@ -170,12 +191,34 @@ func (k TokenKind) String() string {
 		return "Slash"
 	case Not:
 		return "Not"
+	case Backtick:
+		return "Backtick"
+	case Tilde:
+		return "Tilde"
+	case Pipe:
+		return "Pipe"
+	case Backslash:
+		return "Backslash"
+	case Underscore:
+		return "Underscore"
+	case Hash:
+		return "Hash"
+	case At:
+		return "At"
+	case Caret:
+		return "Caret"
+	case Percent:
+		return "Percent"
+	case Dollar:
+		return "Dollar"
 	case True:
 		return "True"
 	case False:
 		return "False"
 	case Null:
 		return "Null"
+	case Newline:
+		return "Newline"
 	case EOF:
 		return "EOF"
 	default:
@@ -185,11 +228,4 @@ func (k TokenKind) String() string {
 
 func (t *Token) String() string {
 	return fmt.Sprintf("%v<%q>", t.Kind, t.Val)
-}
-
-///////////////////////////////////////////////////////////////////////////////
-// PUBLIC METHODS
-
-func (t *Token) toString() string {
-	return t.Val
 }

@@ -33,7 +33,7 @@ func NewPosError(err error, pos Pos) error {
 }
 
 func NewParseError(t *Token) error {
-	return &PosError{Err: ErrBadParameter.Withf("Parse error near %q", t.toString()), Pos: t.Pos}
+	return &PosError{Err: ErrBadParameter.Withf("Parse error near %q", t.Val), Pos: t.Pos}
 }
 
 ///////////////////////////////////////////////////////////////////////////////

@@ -3,7 +3,6 @@ package tokenizer
 import (
 	"bufio"
 	"bytes"
-	"fmt"
 	"io"
 	"strings"
 	"unicode"
@@ -12,11 +11,32 @@ import (
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
 
+// Feature represents optional scanner features that can be enabled
+type Feature uint
+
+const (
+	// HashComment enables # style comments (# comment until end of line)
+	HashComment Feature = 1 << iota
+	// LineComment enables // style comments (// comment until end of line)
+	LineComment
+	// BlockComment enables /* */ style comments (/* block comment */)
+	BlockComment
+	// UnderscoreToken emits underscores as separate Underscore tokens
+	// When disabled, underscores are part of identifiers (hello_world)
+	UnderscoreToken
+	// NewlineToken emits newlines as separate Newline tokens instead of Space
+	NewlineToken
+)
+
 // Scanner represents a lexical scanner.
 type Scanner struct {
-	r   *bufio.Reader
-	pos Pos
-	buf []*Token
+	r            *bufio.Reader
+	pos          Pos
+	buf          []*Token
+	pushback     []rune  // pushback buffer for multi-character lookahead
+	lastFromPush bool    // was the last read from pushback?
+	lastRune     rune    // the last rune read
+	features     Feature // enabled features
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -55,13 +75,25 @@ var (
 ///////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
-// NewScanner returns a new instance of Scanner.
-func NewScanner(r io.Reader, pos Pos) *Scanner {
-	return &Scanner{
-		r:   bufio.NewReader(r),
-		pos: pos,
-		buf: make([]*Token, 0, tokDefaultCapacity),
+// NewScanner returns a new instance of Scanner with optional features.
+// Features can be combined using bitwise OR: HashComment|LineComment|BlockComment
+func NewScanner(r io.Reader, pos Pos, features ...Feature) *Scanner {
+	var f Feature
+	for _, feature := range features {
+		f |= feature
 	}
+	return &Scanner{
+		r:        bufio.NewReader(r),
+		pos:      pos,
+		buf:      make([]*Token, 0, tokDefaultCapacity),
+		pushback: make([]rune, 0, 4),
+		features: f,
+	}
+}
+
+// hasFeature returns true if the scanner has the specified feature enabled
+func (s *Scanner) hasFeature(f Feature) bool {
+	return s.features&f != 0
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -100,8 +132,8 @@ func (s *Scanner) Next() *Token {
 // Peak returns the next token without advancing the scanner. If the scanner is
 // at EOF, Peak continues to return EOF
 func (s *Scanner) Peak() *Token {
-	// If there is a single EOF token in the buffer, return it
-	if len(s.buf) == 1 && s.buf[0].Kind == EOF {
+	// If there is already a token in the buffer, return it
+	if len(s.buf) > 0 {
 		return s.buf[0]
 	}
 	// Consume a token, add it to the buffer and return it
@@ -120,15 +152,19 @@ func (s *Scanner) NewError(err error) error {
 
 // Returns the next token and literal value.
 func (s *Scanner) next() *Token {
+	// Save position at start of token (before reading)
+	startPos := s.pos
+
 	// Read the next rune, and advance the position
 	ch := s.read()
 
 	// If we see whitespace then consume all contiguous whitespace.
 	// If we see a letter then consume as an ident or reserved word.
+	// If UnderscoreToken is disabled, underscore can also start an identifier.
 	if unicode.IsSpace(ch) {
 		s.unread()
 		return s.scanWhitespace()
-	} else if unicode.IsLetter(ch) {
+	} else if unicode.IsLetter(ch) || (ch == '_' && !s.hasFeature(UnderscoreToken)) {
 		s.unread()
 		return s.scanIdent()
 	} else if unicode.IsDigit(ch) || unicode.Is(numberPrefix, ch) {
@@ -140,32 +176,48 @@ func (s *Scanner) next() *Token {
 	} else if ch == '\'' {
 		s.unread()
 		return s.scanString()
-	} else if ch == '#' {
+	} else if ch == '#' && s.hasFeature(HashComment) {
 		s.unread()
 		return s.scanHashComment()
-	} else if ch == '/' {
+	} else if ch == '/' && s.hasFeature(LineComment|BlockComment) {
 		s.unread()
 		return s.scanSlashComment()
 	}
 
 	// Otherwise read the individual character
 	if kind, exists := tokenKindMap[ch]; exists {
-		return NewToken(kind, string(ch), s.pos)
+		return NewToken(kind, string(ch), startPos)
 	} else {
 		return nil
 	}
 }
 
 // scanWhitespace consumes the current rune and all contiguous whitespace.
+// If NewlineToken feature is enabled, newlines are emitted as separate Newline tokens.
 func (s *Scanner) scanWhitespace() *Token {
+	// Save position at start of token
+	startPos := s.pos
+
+	// Read the first character
+	ch := s.read()
+
+	// If NewlineToken is enabled and this is a newline, emit it separately
+	if s.hasFeature(NewlineToken) && ch == '\n' {
+		return NewToken(Newline, string(ch), startPos)
+	}
+
 	// Create a buffer and read the current character into it.
 	var buf bytes.Buffer
-	buf.WriteRune(s.read())
+	buf.WriteRune(ch)
 
 	// Read every subsequent whitespace character into the buffer.
 	// Non-whitespace characters and EOF will cause the loop to exit.
+	// If NewlineToken is enabled, stop at newlines.
 	for {
 		if ch := s.read(); ch == eof {
+			break
+		} else if ch == '\n' && s.hasFeature(NewlineToken) {
+			s.unread()
 			break
 		} else if !unicode.IsSpace(ch) {
 			s.unread()
@@ -175,11 +227,14 @@ func (s *Scanner) scanWhitespace() *Token {
 		}
 	}
 
-	return NewToken(Space, buf.String(), s.pos)
+	return NewToken(Space, buf.String(), startPos)
 }
 
 // scanHashComment consumes the current rune and all contiguous runes until a newline
 func (s *Scanner) scanHashComment() *Token {
+	// Save position at start of token
+	startPos := s.pos
+
 	// Create a buffer and read the current character into it.
 	var buf bytes.Buffer
 	buf.WriteRune(s.read())
@@ -197,68 +252,86 @@ func (s *Scanner) scanHashComment() *Token {
 		}
 	}
 
-	return NewToken(Comment, buf.String(), s.pos)
+	return NewToken(Comment, buf.String(), startPos)
 }
 
 // scanSlashComment expects another slash and then consumes the current rune and all
 // contiguous runes until a newline
 func (s *Scanner) scanSlashComment() *Token {
+	// Save position at start of token
+	startPos := s.pos
+
 	// Create a buffer and read the current character into it.
 	var buf bytes.Buffer
-	var singleLine, blockComment1, blockComment2 bool
-	buf.WriteRune(s.read())
+	buf.WriteRune(s.read()) // Read the first '/'
 
-	// Read every subsequent character into the buffer.
-	// Newlines and EOF will cause the loop to exit.
-FOR_LOOP:
-	for {
-		ch := s.read()
-		switch {
-		case ch == eof && singleLine:
-			break FOR_LOOP
-		case ch == eof && (blockComment1 || blockComment2):
-			// Badly terminated block comment
-			return nil
-		case ch == eof && !singleLine:
-			s.unread()
-			break FOR_LOOP
-		case ch == '\n' && singleLine:
-			s.unread()
-			break FOR_LOOP
-		case ch == '/' && !singleLine:
-			singleLine = true
-		case ch == '/' && blockComment2:
-			buf.WriteRune(ch)
-			break FOR_LOOP
-		case ch == '*' && blockComment1:
-			blockComment2 = true
-		case ch == '*' && !blockComment1:
-			blockComment1 = true
-		case ch != '*' && blockComment2:
-			blockComment2 = false
-			s.unread()
-			continue
-		case !singleLine && !blockComment1 && !blockComment2:
-			s.unread()
-			return NewToken(Divide, buf.String(), s.pos)
-		}
+	// Peek at the next character to determine comment type
+	ch := s.read()
+	if ch == '/' && s.hasFeature(LineComment) {
+		// Single line comment
 		buf.WriteRune(ch)
-		fmt.Printf("scanSlashComment singleLine=%v bc1=%v bc2=%v buf=%q\n", singleLine, blockComment1, blockComment2, buf.String())
+		for {
+			ch = s.read()
+			if ch == eof || ch == '\n' {
+				if ch == '\n' {
+					s.unread()
+				}
+				break
+			}
+			buf.WriteRune(ch)
+		}
+		return NewToken(Comment, buf.String(), startPos)
+	} else if ch == '*' && s.hasFeature(BlockComment) {
+		// Block comment
+		buf.WriteRune(ch)
+		for {
+			ch = s.read()
+			if ch == eof {
+				// Unterminated block comment
+				return nil
+			}
+			buf.WriteRune(ch)
+			if ch == '*' {
+				// Check if next char is '/'
+				next := s.read()
+				if next == '/' {
+					buf.WriteRune(next)
+					break
+				} else if next != eof {
+					s.unread()
+				} else {
+					// EOF after *
+					return nil
+				}
+			}
+		}
+		return NewToken(Comment, buf.String(), startPos)
+	} else {
+		// Not a comment, just a single slash (divide operator)
+		if ch != eof {
+			s.unread()
+		}
+		return NewToken(Divide, buf.String(), startPos)
 	}
-
-	return NewToken(Comment, buf.String(), s.pos)
 }
 
 // scanIdent consumes the current rune and all contiguous ident runes.
 func (s *Scanner) scanIdent() *Token {
+	// Save position at start of token
+	startPos := s.pos
+
 	// Create a buffer and read the current character into it.
 	var buf bytes.Buffer
 	buf.WriteRune(s.read())
 
 	// Read every subsequent ident character into the buffer.
 	// Non-ident characters and EOF will cause the loop to exit.
+	// Underscores are only included if UnderscoreToken feature is disabled.
 	for {
 		if ch := s.read(); ch == eof {
+			break
+		} else if ch == '_' && s.hasFeature(UnderscoreToken) {
+			s.unread()
 			break
 		} else if !unicode.IsLetter(ch) && !unicode.IsDigit(ch) && ch != '_' {
 			s.unread()
@@ -269,18 +342,21 @@ func (s *Scanner) scanIdent() *Token {
 	}
 
 	// Reserved words
-	keyword := strings.ToUpper(buf.String())
+	keyword := strings.ToLower(buf.String())
 	if kind, exists := tokenKeywordMap[keyword]; exists {
-		return NewToken(kind, buf.String(), s.pos)
+		return NewToken(kind, buf.String(), startPos)
 	}
 
 	// Otherwise return as a regular identifier.
-	return NewToken(Ident, buf.String(), s.pos)
+	return NewToken(Ident, buf.String(), startPos)
 }
 
 // scanString consumes a contiguous string of non-quote characters.
 // Quote characters can be consumed if they're first escaped with a backslash.
 func (s *Scanner) scanString() *Token {
+	// Save position at start of token
+	startPos := s.pos
+
 	// Read the delimiter
 	ending := s.read()
 
@@ -322,11 +398,14 @@ func (s *Scanner) scanString() *Token {
 	}
 
 	// Return the string
-	return NewToken(String, buf.String(), s.pos)
+	return NewToken(String, buf.String(), startPos)
 }
 
 // scanNumber consumes all kinds of numbers
 func (s *Scanner) scanNumber() *Token {
+	// Save position at start of token
+	startPos := s.pos
+
 	// Create a buffer
 	var buf bytes.Buffer
 	// Exponent is true if we've seen an E
@@ -334,115 +413,241 @@ func (s *Scanner) scanNumber() *Token {
 	// Set the default kind
 	kind := NumberInteger
 
-	// Read every digit into the buffer
+	// Read the first character
+	ch := s.read()
+
+	// Handle leading +, -, or .
+	if ch == '+' || ch == '-' {
+		// Peek at the next character
+		next := s.read()
+		if next == eof {
+			// Just a + or - on its own
+			if k, exists := tokenKindMap[ch]; exists {
+				return NewToken(k, string(ch), startPos)
+			}
+			return nil
+		}
+		if next == '.' {
+			// Check what comes after the dot
+			afterDot := s.read()
+			if afterDot == eof || !unicode.IsDigit(afterDot) {
+				// -. or +. followed by non-digit or EOF
+				// Return just the + or -, push back the dot (and afterDot if not EOF)
+				if afterDot != eof {
+					s.pushbackRune(afterDot)
+				}
+				s.pushbackRune(next) // push back the dot
+				if k, exists := tokenKindMap[ch]; exists {
+					return NewToken(k, string(ch), startPos)
+				}
+				return nil
+			}
+			// We have +.N or -.N - it's a float
+			buf.WriteRune(ch)
+			buf.WriteRune(next)
+			buf.WriteRune(afterDot)
+			kind = NumberFloat
+		} else if !unicode.IsDigit(next) {
+			// +e, -e, +x, -x etc - return just the + or -
+			s.pushbackRune(next)
+			if k, exists := tokenKindMap[ch]; exists {
+				return NewToken(k, string(ch), startPos)
+			}
+			return nil
+		} else {
+			// We have +N or -N
+			buf.WriteRune(ch)
+			buf.WriteRune(next)
+			// Check for octal prefix (leading 0) - but only if there are more digits
+			if next == '0' {
+				peek := s.read()
+				if peek != eof {
+					s.pushbackRune(peek)
+					// Only treat as potential octal if followed by another digit or x/b
+					if peek >= '0' && peek <= '9' || peek == 'x' || peek == 'X' || peek == 'b' || peek == 'B' {
+						kind = NumberOctal
+					}
+				}
+				// Otherwise keep it as NumberInteger (just "0" or "-0" or "+0")
+			}
+		}
+	} else if ch == '.' {
+		// Leading dot - must be followed by digit for float
+		next := s.read()
+		if next == eof || !unicode.IsDigit(next) {
+			if next != eof {
+				s.pushbackRune(next)
+			}
+			// Just a dot
+			return NewToken(Punkt, string(ch), startPos)
+		}
+		buf.WriteRune(ch)
+		buf.WriteRune(next)
+		kind = NumberFloat
+	} else if unicode.IsDigit(ch) {
+		buf.WriteRune(ch)
+		if ch == '0' {
+			// Peek to see if this is octal/hex/binary prefix
+			peek := s.read()
+			if peek != eof {
+				s.pushbackRune(peek)
+				// Only treat as potential octal if followed by another digit or x/b
+				if peek >= '0' && peek <= '9' || peek == 'x' || peek == 'X' || peek == 'b' || peek == 'B' {
+					kind = NumberOctal
+				}
+			}
+			// Otherwise keep it as NumberInteger (just "0")
+		}
+	} else {
+		// Not a number
+		s.unread()
+		return nil
+	}
+
+	// Read the rest of the number
 FOR_LOOP:
 	for {
-		ch := s.read()
+		ch = s.read()
 		switch {
 		case ch == eof:
-			// EOF will cause the loop to exit
 			break FOR_LOOP
-		case kind == NumberInteger && ch == '.':
-			// Switch to float
-			kind = NumberFloat
-		case kind == NumberInteger && unicode.Is(numberPrefix, ch):
-			if buf.Len() == 0 {
-				// Plus, Minus at the beginning
+		case kind == NumberOctal && (ch == 'x' || ch == 'X'):
+			// Switch to hex
+			str := buf.String()
+			if str == "0" || str == "-0" || str == "+0" {
+				kind = NumberHex
+				buf.WriteRune(ch)
+			} else {
+				return nil
+			}
+		case kind == NumberOctal && (ch == 'b' || ch == 'B'):
+			// Switch to binary
+			str := buf.String()
+			if str == "0" || str == "-0" || str == "+0" {
+				kind = NumberBinary
+				buf.WriteRune(ch)
+			} else {
+				return nil
+			}
+		case kind == NumberHex:
+			if unicode.Is(hexDigits, ch) {
+				buf.WriteRune(ch)
 			} else {
 				s.unread()
 				break FOR_LOOP
 			}
-		case kind == NumberInteger && unicode.IsDigit(ch):
-			// Switch to octal if first digit is zero
-			if buf.String() == "0" || buf.String() == "-0" || buf.String() == "+0" {
-				kind = NumberOctal
-			}
-		case kind == NumberHex:
-			if !unicode.Is(hexDigits, ch) {
-				return nil
-			}
 		case kind == NumberOctal:
-			// Continuation of octal
-			if !unicode.Is(octalDigits, ch) {
+			if unicode.Is(octalDigits, ch) {
+				buf.WriteRune(ch)
+			} else if ch == '.' {
+				// Switch to float (e.g., 0.5)
+				kind = NumberFloat
+				buf.WriteRune(ch)
+			} else if !unicode.IsDigit(ch) {
+				s.unread()
+				break FOR_LOOP
+			} else {
+				// Invalid octal digit (8 or 9)
 				return nil
 			}
 		case kind == NumberBinary:
-			// Continuation of binary
-			if !unicode.Is(binaryDigits, ch) {
-				return nil
+			if unicode.Is(binaryDigits, ch) {
+				buf.WriteRune(ch)
+			} else {
+				s.unread()
+				break FOR_LOOP
 			}
-		case kind == NumberFloat && unicode.IsDigit(ch):
-			// Continuation of float
-		case (kind == NumberFloat || kind == NumberInteger) && buf.Len() > 0 && (ch == 'e' || ch == 'E'):
-			// Switch to exponent mode
+		case kind == NumberInteger && ch == '.':
 			kind = NumberFloat
+			buf.WriteRune(ch)
+		case kind == NumberInteger && unicode.IsDigit(ch):
+			buf.WriteRune(ch)
+		case kind == NumberFloat && unicode.IsDigit(ch):
+			buf.WriteRune(ch)
+		case (kind == NumberFloat || kind == NumberInteger) && (ch == 'e' || ch == 'E'):
 			if Exponent {
 				return nil
-			} else {
-				Exponent = true
 			}
-		case kind == NumberInteger && buf.Len() > 0 && (ch == 'x' || ch == 'X'):
-			// Switch to octal if first digit is zero
-			if buf.String() == "0" || buf.String() == "-0" || buf.String() == "+0" {
-				kind = NumberHex
+			Exponent = true
+			kind = NumberFloat
+			buf.WriteRune(ch)
+			// Check for optional +/- after exponent
+			next := s.read()
+			if next == '+' || next == '-' {
+				// Must be followed by a digit
+				afterSign := s.read()
+				if afterSign == eof || !unicode.IsDigit(afterSign) {
+					return nil
+				}
+				buf.WriteRune(next)
+				buf.WriteRune(afterSign)
+			} else if unicode.IsDigit(next) {
+				buf.WriteRune(next)
 			} else {
-				return nil
-			}
-		case kind == NumberInteger && buf.Len() > 0 && (ch == 'b' || ch == 'B'):
-			// Switch to binary if first digit is zero
-			if buf.String() == "0" || buf.String() == "-0" || buf.String() == "+0" {
-				kind = NumberBinary
-			} else {
+				// E not followed by digit or sign
 				return nil
 			}
 		default:
 			s.unread()
 			break FOR_LOOP
 		}
-
-		// Write the rune into the buffer
-		_, _ = buf.WriteRune(ch)
-		//fmt.Println("kind=", kind, "buf=", buf.String())
 	}
 
-	// Error - no digits
-	if buf.Len() == 0 {
+	// Validate we have a proper number
+	str := buf.String()
+	if len(str) == 0 {
 		return nil
 	}
 
-	// Error when Float ends on an E
-	if kind == NumberFloat && buf.String()[buf.Len()-1] == 'e' || buf.String()[buf.Len()-1] == 'E' {
-		return nil
+	// Check hex/binary have actual digits after prefix
+	if kind == NumberHex {
+		// Must have at least one hex digit after 0x
+		if len(str) <= 2 || (len(str) <= 3 && (str[0] == '+' || str[0] == '-')) {
+			return nil
+		}
 	}
-
-	// Special casss for -. and +.
-	if buf.String() == "-." || buf.String() == "+." {
-		fmt.Println("SPECIAL kind=", kind, "buf=", buf.String())
-		buf.Truncate(1)
-	}
-
-	// If number prefix on it's own, then return as a regular ident
-	if buf.Len() == 1 {
-		ch := rune(buf.String()[0])
-		if kind, exists := tokenKindMap[ch]; exists {
-			//fmt.Println("returning ", kind, "buf=", buf.String())
-			return NewToken(kind, buf.String(), s.pos)
+	if kind == NumberBinary {
+		// Must have at least one binary digit after 0b
+		if len(str) <= 2 || (len(str) <= 3 && (str[0] == '+' || str[0] == '-')) {
+			return nil
 		}
 	}
 
-	// Create a new token and return it
-	//fmt.Println("returning ", kind, "buf=", buf.String())
-	return NewToken(kind, buf.String(), s.pos)
+	return NewToken(kind, str, s.pos)
 }
 
-// read the next rune from the bufferred reader.
+// read the next rune from the buffered reader or pushback buffer.
 // Returns the rune(0) if an error occurs (or io.EOF is returned).
 func (s *Scanner) read() rune {
-	// Read a rune
+	// Check pushback buffer first (LIFO - last in, first out)
+	if len(s.pushback) > 0 {
+		ch := s.pushback[len(s.pushback)-1]
+		s.pushback = s.pushback[:len(s.pushback)-1]
+		// Track that this came from pushback
+		s.lastFromPush = true
+		s.lastRune = ch
+		// Mark previous position and advance
+		s.pos.x, s.pos.y = s.pos.Line, s.pos.Col
+		if ch == '\n' {
+			s.pos.Line++
+			s.pos.Col = 0
+		} else if ch != eof {
+			s.pos.Col++
+		}
+		return ch
+	}
+
+	// Read a rune from the reader
 	ch, _, err := s.r.ReadRune()
 	if err != nil {
+		s.lastFromPush = false
+		s.lastRune = eof
 		return eof
 	}
+
+	// Track that this came from reader
+	s.lastFromPush = false
+	s.lastRune = ch
 
 	// Mark previous position
 	s.pos.x, s.pos.y = s.pos.Line, s.pos.Col
@@ -457,9 +662,23 @@ func (s *Scanner) read() rune {
 	return ch
 }
 
-// unread places the previously read rune back on the reader.
+// unread places the previously read rune back for re-reading.
 func (s *Scanner) unread() {
-	_ = s.r.UnreadRune()
+	if s.lastFromPush {
+		// If last read was from pushback, push it back there
+		s.pushback = append(s.pushback, s.lastRune)
+	} else {
+		// Otherwise use the underlying reader's UnreadRune
+		_ = s.r.UnreadRune()
+	}
+	// Restore previous position
+	s.pos.Line, s.pos.Col, s.pos.x, s.pos.y = s.pos.x, s.pos.y, 0, 0
+}
+
+// pushbackRune pushes a rune back onto the pushback buffer for re-reading.
+// This supports multiple levels of pushback unlike unread().
+func (s *Scanner) pushbackRune(ch rune) {
+	s.pushback = append(s.pushback, ch)
 	// Restore previous position
 	s.pos.Line, s.pos.Col, s.pos.x, s.pos.y = s.pos.x, s.pos.y, 0, 0
 }
