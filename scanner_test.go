@@ -74,7 +74,7 @@ func Test_Scanner_002(t *testing.T) {
 }
 
 func Test_Scanner_003(t *testing.T) {
-	// Non-error cases - numbers and prefixes
+	// Non-error cases - numbers and prefixes (without NumberFloatToken)
 	tests := []struct {
 		in  string
 		out string
@@ -82,14 +82,6 @@ func Test_Scanner_003(t *testing.T) {
 		{"1267650600228229401496703205376", "NumberInteger"},
 		{"-1267650600228229401496703205376", "NumberInteger"},
 		{"+1267650600228229401496703205376", "NumberInteger"},
-		{"0.00000000000000000000000000000078886090522101180541", "NumberFloat"},
-		{".00000000000000000000000000000078886090522101180541", "NumberFloat"},
-		{"-.00000000000000000000000000000078886090522101180541", "NumberFloat"},
-		{"+.00000000000000000000000000000078886090522101180541", "NumberFloat"},
-		{"-0.00000000000000000000000000000078886090522101180541", "NumberFloat"},
-		{"+0.00000000000000000000000000000078886090522101180541", "NumberFloat"},
-		{"-0.0000000000000000000000000000007E8886090522101180541", "NumberFloat"},
-		{"+0.0000000000000000000000000000007e8886090522101180541", "NumberFloat"},
 		{"0x12AB", "NumberHex"},
 		{"0X12AB", "NumberHex"},
 		{"-0x12CD", "NumberHex"},
@@ -123,6 +115,11 @@ func Test_Scanner_003(t *testing.T) {
 		{"+.e", "Plus Punkt Ident"},
 		{"-e", "Minus Ident"},
 		{"+e", "Plus Ident"},
+		// Without NumberFloatToken, floats are parsed as separate tokens
+		{"1.5", "NumberInteger Punkt NumberInteger"},
+		{"0.5", "NumberInteger Punkt NumberInteger"},
+		{".5", "Punkt NumberInteger"},
+		{"1e5", "NumberInteger Ident"},
 	}
 
 	for _, test := range tests {
@@ -137,8 +134,42 @@ func Test_Scanner_003(t *testing.T) {
 	}
 }
 
+func Test_Scanner_003b(t *testing.T) {
+	// Non-error cases - float numbers (with NumberFloatToken enabled)
+	tests := []struct {
+		in  string
+		out string
+	}{
+		{"0.00000000000000000000000000000078886090522101180541", "NumberFloat"},
+		{".00000000000000000000000000000078886090522101180541", "NumberFloat"},
+		{"-.00000000000000000000000000000078886090522101180541", "NumberFloat"},
+		{"+.00000000000000000000000000000078886090522101180541", "NumberFloat"},
+		{"-0.00000000000000000000000000000078886090522101180541", "NumberFloat"},
+		{"+0.00000000000000000000000000000078886090522101180541", "NumberFloat"},
+		{"-0.0000000000000000000000000000007E8886090522101180541", "NumberFloat"},
+		{"+0.0000000000000000000000000000007e8886090522101180541", "NumberFloat"},
+		{"1.5", "NumberFloat"},
+		{"0.5", "NumberFloat"},
+		{".5", "NumberFloat"},
+		{"1e5", "NumberFloat"},
+		{"1.5e10", "NumberFloat"},
+		{"-1.5e-10", "NumberFloat"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.in, func(t *testing.T) {
+			assert := assert.New(t)
+			tokens, err := tokenizer.NewScanner(strings.NewReader(test.in), tokenizer.Pos{}, tokenizer.NumberFloatToken).Tokens()
+			assert.NoError(err)
+			assert.NotNil(tokens)
+			assert.Equal(test.out, toTokenString(tokens))
+			t.Logf("%s => %s", test.in, toTokenString(tokens))
+		})
+	}
+}
+
 func Test_Scanner_004(t *testing.T) {
-	// Error cases - numbers
+	// Error cases - numbers (with NumberFloatToken enabled for float errors)
 	tests := []struct {
 		in string
 	}{
@@ -155,7 +186,7 @@ func Test_Scanner_004(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.in, func(t *testing.T) {
 			assert := assert.New(t)
-			tokens, err := tokenizer.NewScanner(strings.NewReader(test.in), tokenizer.Pos{}).Tokens()
+			tokens, err := tokenizer.NewScanner(strings.NewReader(test.in), tokenizer.Pos{}, tokenizer.NumberFloatToken).Tokens()
 			if err == nil {
 				t.Logf("%s => %s", test.in, toTokenString(tokens))
 			}

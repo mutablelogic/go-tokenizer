@@ -7,15 +7,21 @@ import (
 ///////////////////////////////////////////////////////////////////////////////
 // TYPES
 
-// Classifies the kind of token
+// TokenKind classifies the type of a token produced by the scanner.
+// Each token has a kind that identifies what type of lexical element it represents,
+// such as an identifier, number, string, operator, or punctuation.
 type TokenKind uint
 
-// Token is decomposed from []byte stream to represent a kind of
-// token and the value of the token
+// Token represents a lexical token produced by the scanner.
+// It contains the token's kind, its literal value as a string,
+// and the position in the source where it was found.
 type Token struct {
+	// Kind identifies the type of token (e.g., Ident, String, NumberInteger)
 	Kind TokenKind
-	Val  string
-	Pos  Pos
+	// Val contains the literal text of the token
+	Val string
+	// Pos indicates where in the source the token was found
+	Pos Pos
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -120,6 +126,7 @@ var (
 ///////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
+// NewToken creates a new Token with the specified kind, value, and position.
 func NewToken(kind TokenKind, val string, pos Pos) *Token {
 	return &Token{Kind: kind, Val: val, Pos: pos}
 }

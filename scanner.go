@@ -17,15 +17,23 @@ type Feature uint
 const (
 	// HashComment enables # style comments (# comment until end of line)
 	HashComment Feature = 1 << iota
+
 	// LineComment enables // style comments (// comment until end of line)
 	LineComment
+
 	// BlockComment enables /* */ style comments (/* block comment */)
 	BlockComment
+
 	// UnderscoreToken emits underscores as separate Underscore tokens
 	// When disabled, underscores are part of identifiers (hello_world)
 	UnderscoreToken
+
 	// NewlineToken emits newlines as separate Newline tokens instead of Space
 	NewlineToken
+
+	// NumberFloatToken enables parsing of floating point numbers (1.5, 3.14e10)
+	// When disabled, "1.5" is parsed as NumberInteger("1") + Punkt(".") + NumberInteger("5")
+	NumberFloatToken
 )
 
 // Scanner represents a lexical scanner.
@@ -99,7 +107,9 @@ func (s *Scanner) hasFeature(f Feature) bool {
 ///////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS
 
-// Tokens returns tokens from the scanner until EOF or illegal input is encountered
+// Tokens scans all remaining input and returns a slice of tokens.
+// Scanning stops at EOF or when illegal input is encountered.
+// Returns an error with positional information if illegal input is found.
 func (s *Scanner) Tokens() ([]*Token, error) {
 	result := make([]*Token, 0, tokDefaultCapacity)
 	for {
@@ -115,7 +125,9 @@ func (s *Scanner) Tokens() ([]*Token, error) {
 	return result, nil
 }
 
-// Next returns the next token. If the scanner is at EOF, continue to return EOF
+// Next returns the next token and advances the scanner position.
+// If the scanner has reached EOF, subsequent calls continue to return EOF.
+// Use Peak() instead if you need to look ahead without consuming the token.
 func (s *Scanner) Next() *Token {
 	// Obtain the next token
 	token := s.Peak()
@@ -129,8 +141,10 @@ func (s *Scanner) Next() *Token {
 	return token
 }
 
-// Peak returns the next token without advancing the scanner. If the scanner is
-// at EOF, Peak continues to return EOF
+// Peak returns the next token without advancing the scanner position.
+// This allows looking ahead at upcoming tokens without consuming them.
+// If the scanner has reached EOF, subsequent calls continue to return EOF.
+// Note: The token is buffered, so multiple Peak() calls return the same token.
 func (s *Scanner) Peak() *Token {
 	// If there is already a token in the buffer, return it
 	if len(s.buf) > 0 {
@@ -142,7 +156,9 @@ func (s *Scanner) Peak() *Token {
 	return token
 }
 
-// NewError returns an error with positional information
+// NewError wraps the given error with the scanner's current position.
+// This is useful for creating error messages that include file, line,
+// and column information indicating where the error occurred.
 func (s *Scanner) NewError(err error) error {
 	return NewPosError(err, s.pos)
 }
@@ -428,6 +444,14 @@ func (s *Scanner) scanNumber() *Token {
 			return nil
 		}
 		if next == '.' {
+			if !s.hasFeature(NumberFloatToken) {
+				// Don't parse +. or -. as float start
+				s.pushbackRune(next) // push back the dot
+				if k, exists := tokenKindMap[ch]; exists {
+					return NewToken(k, string(ch), startPos)
+				}
+				return nil
+			}
 			// Check what comes after the dot
 			afterDot := s.read()
 			if afterDot == eof || !unicode.IsDigit(afterDot) {
@@ -472,7 +496,11 @@ func (s *Scanner) scanNumber() *Token {
 			}
 		}
 	} else if ch == '.' {
-		// Leading dot - must be followed by digit for float
+		// Leading dot - must be followed by digit for float, and FloatToken must be enabled
+		if !s.hasFeature(NumberFloatToken) {
+			// Just a dot
+			return NewToken(Punkt, string(ch), startPos)
+		}
 		next := s.read()
 		if next == eof || !unicode.IsDigit(next) {
 			if next != eof {
@@ -539,10 +567,14 @@ FOR_LOOP:
 		case kind == NumberOctal:
 			if unicode.Is(octalDigits, ch) {
 				buf.WriteRune(ch)
-			} else if ch == '.' {
+			} else if ch == '.' && s.hasFeature(NumberFloatToken) {
 				// Switch to float (e.g., 0.5)
 				kind = NumberFloat
 				buf.WriteRune(ch)
+			} else if ch == '.' {
+				// No float support - return integer
+				s.unread()
+				break FOR_LOOP
 			} else if !unicode.IsDigit(ch) {
 				s.unread()
 				break FOR_LOOP
@@ -558,6 +590,11 @@ FOR_LOOP:
 				break FOR_LOOP
 			}
 		case kind == NumberInteger && ch == '.':
+			if !s.hasFeature(NumberFloatToken) {
+				// Don't parse as float - return integer and let dot be separate token
+				s.unread()
+				break FOR_LOOP
+			}
 			kind = NumberFloat
 			buf.WriteRune(ch)
 		case kind == NumberInteger && unicode.IsDigit(ch):
@@ -565,6 +602,11 @@ FOR_LOOP:
 		case kind == NumberFloat && unicode.IsDigit(ch):
 			buf.WriteRune(ch)
 		case (kind == NumberFloat || kind == NumberInteger) && (ch == 'e' || ch == 'E'):
+			if !s.hasFeature(NumberFloatToken) {
+				// No float support - 'e' ends the number
+				s.unread()
+				break FOR_LOOP
+			}
 			if Exponent {
 				return nil
 			}
