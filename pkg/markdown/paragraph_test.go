@@ -43,6 +43,16 @@ func Test_Markdown_Paragraph(t *testing.T) {
 			expected: "<doc><para>Hello world foo bar</para></doc>",
 		},
 		{
+			name:     "apostrophe in prose",
+			input:    "Select a story's top-right link to inspect its component documentation.",
+			expected: "<doc><para>Select a story's top-right link to inspect its component documentation.</para></doc>",
+		},
+		{
+			name:     "double quotes in prose",
+			input:    "The \"docs\" panel should stay open.",
+			expected: "<doc><para>The \"docs\" panel should stay open.</para></doc>",
+		},
+		{
 			name:     "multiple paragraphs multiple words",
 			input:    "Hello world\n\nFoo bar baz",
 			expected: "<doc><para>Hello world</para><para>Foo bar baz</para></doc>",

@@ -34,6 +34,14 @@ const (
 	// NumberFloatToken enables parsing of floating point numbers (1.5, 3.14e10)
 	// When disabled, "1.5" is parsed as NumberInteger("1") + Punkt(".") + NumberInteger("5")
 	NumberFloatToken
+
+	// SingleQuoteToken emits single quotes as separate tokens instead of parsing
+	// single-quoted strings.
+	SingleQuoteToken
+
+	// DoubleQuoteToken emits double quotes as separate tokens instead of parsing
+	// double-quoted strings.
+	DoubleQuoteToken
 )
 
 // Scanner represents a lexical scanner.
@@ -45,6 +53,7 @@ type Scanner struct {
 	lastFromPush bool    // was the last read from pushback?
 	lastRune     rune    // the last rune read
 	features     Feature // enabled features
+	err          error
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -115,7 +124,10 @@ func (s *Scanner) Tokens() ([]*Token, error) {
 	for {
 		tok := s.next()
 		if tok == nil {
-			return nil, NewPosError(ErrBadParameter.With("Illegal input"), s.pos)
+			if s.err == nil {
+				s.err = NewPosError(ErrBadParameter.With("Illegal input"), s.pos)
+			}
+			return nil, s.err
 		} else if tok.Kind == EOF {
 			break
 		}
@@ -133,7 +145,7 @@ func (s *Scanner) Next() *Token {
 	token := s.Peak()
 
 	// If it's not an EOF token then remove it from the buffer
-	if token.Kind != EOF {
+	if token != nil && token.Kind != EOF {
 		s.buf = s.buf[1:]
 	}
 
@@ -152,8 +164,19 @@ func (s *Scanner) Peak() *Token {
 	}
 	// Consume a token, add it to the buffer and return it
 	token := s.next()
+	if token == nil {
+		if s.err == nil {
+			s.err = NewPosError(ErrBadParameter.With("Illegal input"), s.pos)
+		}
+		token = NewToken(EOF, "", s.pos)
+	}
 	s.buf = append(s.buf, token)
 	return token
+}
+
+// Err returns the first scanning error encountered by Peak, Next, or Tokens.
+func (s *Scanner) Err() error {
+	return s.err
 }
 
 // NewError wraps the given error with the scanner's current position.
@@ -187,9 +210,15 @@ func (s *Scanner) next() *Token {
 		s.unread()
 		return s.scanNumber()
 	} else if ch == '"' {
+		if s.hasFeature(DoubleQuoteToken) {
+			return NewToken(DoubleQuote, string(ch), startPos)
+		}
 		s.unread()
 		return s.scanString()
 	} else if ch == '\'' {
+		if s.hasFeature(SingleQuoteToken) {
+			return NewToken(SingleQuote, string(ch), startPos)
+		}
 		s.unread()
 		return s.scanString()
 	} else if ch == '#' && s.hasFeature(HashComment) {
