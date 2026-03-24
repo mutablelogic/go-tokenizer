@@ -703,3 +703,30 @@ func Test_Scanner_019(t *testing.T) {
 		})
 	}
 }
+
+func Test_Scanner_020(t *testing.T) {
+	// Test quote token feature flags
+	tests := []struct {
+		in       string
+		features tokenizer.Feature
+		expected string
+		values   []string
+	}{
+		{"story's", tokenizer.SingleQuoteToken, "Ident SingleQuote Ident", []string{"story", "'", "s"}},
+		{"\"quoted\"", tokenizer.DoubleQuoteToken, "DoubleQuote Ident DoubleQuote", []string{"\"", "quoted", "\""}},
+		{"'quoted'", tokenizer.SingleQuoteToken, "SingleQuote Ident SingleQuote", []string{"'", "quoted", "'"}},
+		{"say \"hello\"", tokenizer.DoubleQuoteToken, "Ident Space DoubleQuote Ident DoubleQuote", []string{"say", " ", "\"", "hello", "\""}},
+		{"rock 'n' roll", tokenizer.SingleQuoteToken, "Ident Space SingleQuote Ident SingleQuote Space Ident", []string{"rock", " ", "'", "n", "'", " ", "roll"}},
+		{"'mix' \"both\"", tokenizer.SingleQuoteToken | tokenizer.DoubleQuoteToken, "SingleQuote Ident SingleQuote Space DoubleQuote Ident DoubleQuote", []string{"'", "mix", "'", " ", "\"", "both", "\""}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.in, func(t *testing.T) {
+			assert := assert.New(t)
+			tokens, err := tokenizer.NewScanner(strings.NewReader(test.in), tokenizer.Pos{}, test.features).Tokens()
+			assert.NoError(err)
+			assert.Equal(test.expected, toTokenString(tokens))
+			assert.Equal(test.values, toTokenValues(tokens))
+		})
+	}
+}
