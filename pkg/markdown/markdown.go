@@ -279,28 +279,7 @@ func parseParagraph(scanner *tokenizer.Scanner, first *tokenizer.Token) ast.Node
 
 	// Process the first token using the unified inline parser
 	parseInlineToken(scanner, para, first, inlineStopAtBlankLine, tokenizer.EOF)
-
-	// Continue reading tokens until paragraph ends (blank line = newline followed by newline)
-	for {
-		next := scanner.Peak()
-		if next.Kind == tokenizer.EOF {
-			break
-		}
-		if next.Kind == tokenizer.Newline {
-			scanner.Next() // consume the newline
-			// Check if next token is also newline (blank line) or EOF
-			peek := scanner.Peak()
-			if peek.Kind == tokenizer.Newline || peek.Kind == tokenizer.EOF {
-				break
-			}
-			// Single newline within paragraph - treat as space
-			para.Append(NewText(" "))
-			continue
-		}
-		tok := scanner.Next()
-		parseInlineToken(scanner, para, tok, inlineStopAtBlankLine, tokenizer.EOF)
-	}
-
+	parseParagraphRemainder(scanner, para)
 	return para
 }
 
@@ -311,28 +290,7 @@ func parseParagraphWithPrefix(scanner *tokenizer.Scanner, prefix string) ast.Nod
 
 	// Add the prefix as text
 	para.Append(NewText(prefix))
-
-	// Continue reading tokens until paragraph ends (blank line = newline followed by newline)
-	for {
-		next := scanner.Peak()
-		if next.Kind == tokenizer.EOF {
-			break
-		}
-		if next.Kind == tokenizer.Newline {
-			scanner.Next() // consume the newline
-			// Check if next token is also newline (blank line) or EOF
-			peek := scanner.Peak()
-			if peek.Kind == tokenizer.Newline || peek.Kind == tokenizer.EOF {
-				break
-			}
-			// Single newline within paragraph - treat as space
-			para.Append(NewText(" "))
-			continue
-		}
-		tok := scanner.Next()
-		parseInlineToken(scanner, para, tok, inlineStopAtBlankLine, tokenizer.EOF)
-	}
-
+	parseParagraphRemainder(scanner, para)
 	return para
 }
 
@@ -682,11 +640,15 @@ func (c *nodeCollector) Append(node ast.Node) {
 type sliceTokenReader struct {
 	tokens []*tokenizer.Token
 	index  int
+	eof    *tokenizer.Token
 }
 
 func (r *sliceTokenReader) Peak() *tokenizer.Token {
 	if r.index >= len(r.tokens) {
-		return tokenizer.NewToken(tokenizer.EOF, "", tokenizer.Pos{})
+		if r.eof == nil {
+			r.eof = tokenizer.NewToken(tokenizer.EOF, "", tokenizer.Pos{})
+		}
+		return r.eof
 	}
 	return r.tokens[r.index]
 }
@@ -707,12 +669,11 @@ func parseTable(scanner *tokenizer.Scanner, first *tokenizer.Token) ast.Node {
 	}
 	consumeLineBreak(scanner)
 
-	table := NewTable()
 	if scanner.Peak().Kind != tokenizer.Pipe {
-		table.Append(row)
-		return table
+		return parseParagraphAfterConsumedLine(scanner, line)
 	}
 
+	table := NewTable()
 	nextLine := readLineTokens(scanner, scanner.Next())
 	if isTableSeparatorLine(nextLine) {
 		table.SetHeader(NewTableHeaderFromRow(row))
@@ -722,8 +683,7 @@ func parseTable(scanner *tokenizer.Scanner, first *tokenizer.Token) ast.Node {
 		table.Append(nextRow)
 		consumeLineBreak(scanner)
 	} else {
-		table.Append(row)
-		return table
+		return parseParagraphFromConsumedLines(scanner, line, nextLine)
 	}
 
 	for scanner.Peak().Kind == tokenizer.Pipe {
@@ -742,7 +702,33 @@ func parseTable(scanner *tokenizer.Scanner, first *tokenizer.Token) ast.Node {
 func parseParagraphFromLineTokens(scanner *tokenizer.Scanner, tokens []*tokenizer.Token) ast.Node {
 	para := NewParagraph()
 	appendInlineTokens(para, tokens)
+	parseParagraphRemainder(scanner, para)
+	return para
+}
 
+func parseParagraphAfterConsumedLine(scanner *tokenizer.Scanner, tokens []*tokenizer.Token) ast.Node {
+	para := NewParagraph()
+	appendInlineTokens(para, tokens)
+	if next := scanner.Peak(); next.Kind != tokenizer.EOF && next.Kind != tokenizer.Newline {
+		para.Append(NewText(" "))
+	}
+	parseParagraphRemainder(scanner, para)
+	return para
+}
+
+func parseParagraphFromConsumedLines(scanner *tokenizer.Scanner, lines ...[]*tokenizer.Token) ast.Node {
+	para := NewParagraph()
+	for i, line := range lines {
+		if i > 0 {
+			para.Append(NewText(" "))
+		}
+		appendInlineTokens(para, line)
+	}
+	parseParagraphRemainder(scanner, para)
+	return para
+}
+
+func parseParagraphRemainder(scanner *tokenizer.Scanner, para *Paragraph) {
 	for {
 		next := scanner.Peak()
 		if next.Kind == tokenizer.EOF {
@@ -759,8 +745,6 @@ func parseParagraphFromLineTokens(scanner *tokenizer.Scanner, tokens []*tokenize
 		}
 		parseInlineToken(scanner, para, scanner.Next(), inlineStopAtBlankLine, tokenizer.EOF)
 	}
-
-	return para
 }
 
 func appendInlineTokens(target inlineAppender, tokens []*tokenizer.Token) {

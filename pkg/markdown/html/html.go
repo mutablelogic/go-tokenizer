@@ -247,6 +247,8 @@ func (r *Renderer) renderTableHeader(n *markdown.TableHeader, depth int) {
 		r.write("<th>")
 		if tableCell, ok := cell.(*markdown.TableCell); ok {
 			r.renderChildren(tableCell.Children(), depth+2)
+		} else {
+			r.renderNode(cell, depth+2)
 		}
 		r.write("</th>")
 	}
@@ -264,6 +266,8 @@ func (r *Renderer) renderTableRow(n *markdown.TableRow, depth int) {
 		r.write("<td>")
 		if tableCell, ok := cell.(*markdown.TableCell); ok {
 			r.renderChildren(tableCell.Children(), depth+1)
+		} else {
+			r.renderNode(cell, depth+1)
 		}
 		r.write("</td>")
 	}
@@ -271,7 +275,9 @@ func (r *Renderer) renderTableRow(n *markdown.TableRow, depth int) {
 	r.writeNewline()
 }
 
-func (r *Renderer) renderTableCell(_ *markdown.TableCell, _ int) {}
+func (r *Renderer) renderTableCell(n *markdown.TableCell, depth int) {
+	r.renderChildren(n.Children(), depth)
+}
 
 func (r *Renderer) renderBlockquote(n *markdown.Blockquote, depth int) {
 	r.writeIndent(depth)

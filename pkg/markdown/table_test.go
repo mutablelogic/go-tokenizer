@@ -24,9 +24,34 @@ func Test_Markdown_Table(t *testing.T) {
 			expected: "<doc><table><thead><tr><th>Name</th><th>Value</th></tr></thead><tr><td>One</td><td>1</td></tr><tr><td>Two</td><td>2</td></tr></table></doc>",
 		},
 		{
+			name:     "with alignment markers in separator",
+			input:    "| Name | Value |\n| :--- | ---: |\n| One | 1 |\n| Two | 2 |",
+			expected: "<doc><table><thead><tr><th>Name</th><th>Value</th></tr></thead><tr><td>One</td><td>1</td></tr><tr><td>Two</td><td>2</td></tr></table></doc>",
+		},
+		{
+			name:     "with centered alignment markers in separator",
+			input:    "| Name | Value |\n| :---: | :---: |\n| One | 1 |",
+			expected: "<doc><table><thead><tr><th>Name</th><th>Value</th></tr></thead><tr><td>One</td><td>1</td></tr></table></doc>",
+		},
+		{
 			name:     "without header",
 			input:    "| One | Two |\n| Three | Four |",
 			expected: "<doc><table><tr><td>One</td><td>Two</td></tr><tr><td>Three</td><td>Four</td></tr></table></doc>",
+		},
+		{
+			name:     "too few dashes is not a separator",
+			input:    "| Name | Value |\n| -- | --- |\n| One | 1 |",
+			expected: "<doc><table><tr><td>Name</td><td>Value</td></tr><tr><td>--</td><td>---</td></tr><tr><td>One</td><td>1</td></tr></table></doc>",
+		},
+		{
+			name:     "single pipe row stays paragraph",
+			input:    "| One | Two |",
+			expected: "<doc><para>| One | Two |</para></doc>",
+		},
+		{
+			name:     "invalid second line stays paragraph",
+			input:    "| One | Two |\nnot a table row",
+			expected: "<doc><para>| One | Two | not a table row</para></doc>",
 		},
 	}
 
@@ -78,4 +103,27 @@ func Test_Markdown_Table_HTML(t *testing.T) {
 	doc := markdown.Parse(strings.NewReader("| Name | Value |\n| --- | --- |\n| One | 1 |"), tokenizer.Pos{})
 	html := mdhtml.RenderString(doc)
 	assert.Equal("<table><thead><tr><th>Name</th><th>Value</th></tr></thead><tbody><tr><td>One</td><td>1</td></tr></tbody></table>", html)
+}
+
+func Test_Markdown_Table_HTML_GenericChildFallback(t *testing.T) {
+	assert := assert.New(t)
+	table := markdown.NewTable()
+	header := markdown.NewTableHeader()
+	header.Append(markdown.NewText("Name"))
+	table.SetHeader(header)
+	row := markdown.NewTableRow()
+	row.Append(markdown.NewText("One"))
+	table.Append(row)
+
+	html := mdhtml.RenderString(table)
+	assert.Equal("<table><thead><tr><th>Name</th></tr></thead><tbody><tr><td>One</td></tr></tbody></table>", html)
+}
+
+func Test_Markdown_TableCell_HTML(t *testing.T) {
+	assert := assert.New(t)
+	cell := markdown.NewTableCell()
+	cell.Append(markdown.NewText("Value"))
+
+	html := mdhtml.RenderString(cell)
+	assert.Equal("Value", html)
 }
