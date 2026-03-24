@@ -53,6 +53,7 @@ type Scanner struct {
 	lastFromPush bool    // was the last read from pushback?
 	lastRune     rune    // the last rune read
 	features     Feature // enabled features
+	err          error
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -123,7 +124,10 @@ func (s *Scanner) Tokens() ([]*Token, error) {
 	for {
 		tok := s.next()
 		if tok == nil {
-			return nil, NewPosError(ErrBadParameter.With("Illegal input"), s.pos)
+			if s.err == nil {
+				s.err = NewPosError(ErrBadParameter.With("Illegal input"), s.pos)
+			}
+			return nil, s.err
 		} else if tok.Kind == EOF {
 			break
 		}
@@ -161,10 +165,18 @@ func (s *Scanner) Peak() *Token {
 	// Consume a token, add it to the buffer and return it
 	token := s.next()
 	if token == nil {
+		if s.err == nil {
+			s.err = NewPosError(ErrBadParameter.With("Illegal input"), s.pos)
+		}
 		token = NewToken(EOF, "", s.pos)
 	}
 	s.buf = append(s.buf, token)
 	return token
+}
+
+// Err returns the first scanning error encountered by Peak, Next, or Tokens.
+func (s *Scanner) Err() error {
+	return s.err
 }
 
 // NewError wraps the given error with the scanner's current position.

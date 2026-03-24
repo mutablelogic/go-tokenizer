@@ -730,3 +730,19 @@ func Test_Scanner_020(t *testing.T) {
 		})
 	}
 }
+
+func Test_Scanner_021(t *testing.T) {
+	assert := assert.New(t)
+	scanner := tokenizer.NewScanner(strings.NewReader(`"unterminated`), tokenizer.Pos{})
+
+	tok := scanner.Peak()
+	assert.NotNil(tok)
+	assert.Equal(tokenizer.EOF, tok.Kind)
+	assert.Error(scanner.Err())
+
+	tok = scanner.Next()
+	assert.NotNil(tok)
+	assert.Equal(tokenizer.EOF, tok.Kind)
+	assert.Error(scanner.Err())
+	assert.Contains(scanner.Err().Error(), "ErrBadParameter")
+}
