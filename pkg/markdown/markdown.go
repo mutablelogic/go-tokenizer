@@ -35,7 +35,7 @@ import (
 )
 
 const (
-	features = tokenizer.NewlineToken | tokenizer.UnderscoreToken
+	features = tokenizer.NewlineToken | tokenizer.UnderscoreToken | tokenizer.SingleQuoteToken | tokenizer.DoubleQuoteToken
 )
 
 // inlineAppender is an interface for nodes that can have inline content appended.

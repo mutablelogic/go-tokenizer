@@ -62,6 +62,8 @@ const (
 	Tilde
 	Pipe
 	Backslash
+	SingleQuote
+	DoubleQuote
 	Underscore
 	Hash
 	At
@@ -107,6 +109,8 @@ var (
 		'~':  Tilde,
 		'|':  Pipe,
 		'\\': Backslash,
+		'\'': SingleQuote,
+		'"':  DoubleQuote,
 		'_':  Underscore,
 		'#':  Hash,
 		'@':  At,
@@ -206,6 +210,10 @@ func (k TokenKind) String() string {
 		return "Pipe"
 	case Backslash:
 		return "Backslash"
+	case SingleQuote:
+		return "SingleQuote"
+	case DoubleQuote:
+		return "DoubleQuote"
 	case Underscore:
 		return "Underscore"
 	case Hash:
