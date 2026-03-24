@@ -31,12 +31,16 @@ const (
 	Blockquote
 	ListItem
 	Text
-	Emphasis       // *italic* or _italic_
-	Strong         // **bold** or __bold__
-	Strikethrough  // ~~deleted~~
-	Code           // `code`
-	Link           // [text](url)
-	Image          // ![alt](url)
+	Emphasis      // *italic* or _italic_
+	Strong        // **bold** or __bold__
+	Strikethrough // ~~deleted~~
+	Code          // `code`
+	Link          // [text](url)
+	Image         // ![alt](url)
+	Table
+	TableHeader
+	TableRow
+	TableCell
 	HorizontalRule // --- or *** or ___
 	LineBreak
 )
@@ -92,6 +96,14 @@ func (k Kind) String() string {
 		return "Link"
 	case Image:
 		return "Image"
+	case Table:
+		return "Table"
+	case TableHeader:
+		return "TableHeader"
+	case TableRow:
+		return "TableRow"
+	case TableCell:
+		return "TableCell"
 	case HorizontalRule:
 		return "HorizontalRule"
 	case LineBreak:

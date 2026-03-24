@@ -8,6 +8,7 @@
 //   - Headings: # H1, ## H2, ### H3, etc.
 //   - Blockquotes: > quoted text
 //   - Paragraphs: Separated by blank lines
+//   - Tables: | head | head | pipe-style tables with optional header rows
 //   - Unordered lists: - item, * item, or + item
 //   - Ordered lists: 1. item or 1) item
 //   - Emphasis: _italic_ or *italic*
@@ -42,6 +43,11 @@ const (
 // This includes paragraphs, headings, blockquotes, emphasis, strong, etc.
 type inlineAppender interface {
 	Append(node ast.Node)
+}
+
+type tokenReader interface {
+	Peak() *tokenizer.Token
+	Next() *tokenizer.Token
 }
 
 // Parse reads Markdown text from r and returns an AST representing the document.
@@ -134,6 +140,13 @@ func Parse(r io.Reader, pos tokenizer.Pos) ast.Node {
 				continue
 			}
 			// Not a list - fall through to paragraph parsing
+		}
+		// Explicit pipe table row
+		if tok.Kind == tokenizer.Pipe {
+			if table := parseTable(scanner, tok); table != nil {
+				doc.Append(table)
+				continue
+			}
 		}
 		// Non-whitespace content starts a paragraph
 		if para := parseParagraph(scanner, tok); para != nil {
@@ -266,28 +279,7 @@ func parseParagraph(scanner *tokenizer.Scanner, first *tokenizer.Token) ast.Node
 
 	// Process the first token using the unified inline parser
 	parseInlineToken(scanner, para, first, inlineStopAtBlankLine, tokenizer.EOF)
-
-	// Continue reading tokens until paragraph ends (blank line = newline followed by newline)
-	for {
-		next := scanner.Peak()
-		if next.Kind == tokenizer.EOF {
-			break
-		}
-		if next.Kind == tokenizer.Newline {
-			scanner.Next() // consume the newline
-			// Check if next token is also newline (blank line) or EOF
-			peek := scanner.Peak()
-			if peek.Kind == tokenizer.Newline || peek.Kind == tokenizer.EOF {
-				break
-			}
-			// Single newline within paragraph - treat as space
-			para.Append(NewText(" "))
-			continue
-		}
-		tok := scanner.Next()
-		parseInlineToken(scanner, para, tok, inlineStopAtBlankLine, tokenizer.EOF)
-	}
-
+	parseParagraphRemainder(scanner, para)
 	return para
 }
 
@@ -298,28 +290,7 @@ func parseParagraphWithPrefix(scanner *tokenizer.Scanner, prefix string) ast.Nod
 
 	// Add the prefix as text
 	para.Append(NewText(prefix))
-
-	// Continue reading tokens until paragraph ends (blank line = newline followed by newline)
-	for {
-		next := scanner.Peak()
-		if next.Kind == tokenizer.EOF {
-			break
-		}
-		if next.Kind == tokenizer.Newline {
-			scanner.Next() // consume the newline
-			// Check if next token is also newline (blank line) or EOF
-			peek := scanner.Peak()
-			if peek.Kind == tokenizer.Newline || peek.Kind == tokenizer.EOF {
-				break
-			}
-			// Single newline within paragraph - treat as space
-			para.Append(NewText(" "))
-			continue
-		}
-		tok := scanner.Next()
-		parseInlineToken(scanner, para, tok, inlineStopAtBlankLine, tokenizer.EOF)
-	}
-
+	parseParagraphRemainder(scanner, para)
 	return para
 }
 
@@ -338,7 +309,7 @@ const (
 // parseInlineContent parses inline content and appends it to the target node.
 // It stops based on the stopCondition and delimiter.
 // This is the unified inline parsing function that handles all inline elements.
-func parseInlineContent(scanner *tokenizer.Scanner, target inlineAppender, stopCondition inlineStopCondition, delimiter tokenizer.TokenKind) {
+func parseInlineContent(scanner tokenReader, target inlineAppender, stopCondition inlineStopCondition, delimiter tokenizer.TokenKind) {
 	for {
 		next := scanner.Peak()
 		if next.Kind == tokenizer.EOF {
@@ -362,7 +333,10 @@ func parseInlineContent(scanner *tokenizer.Scanner, target inlineAppender, stopC
 
 // parseInlineToken processes a single token and appends the resulting node(s) to target.
 // This handles all inline formatting: emphasis, strong, code, links, images, etc.
-func parseInlineToken(scanner *tokenizer.Scanner, target inlineAppender, tok *tokenizer.Token, stopCondition inlineStopCondition, delimiter tokenizer.TokenKind) {
+func parseInlineToken(scanner tokenReader, target inlineAppender, tok *tokenizer.Token, stopCondition inlineStopCondition, delimiter tokenizer.TokenKind) {
+	if tok == nil {
+		return
+	}
 	switch tok.Kind {
 	case tokenizer.Ident, tokenizer.Space:
 		target.Append(NewText(tok.Val))
@@ -420,7 +394,7 @@ func parseInlineToken(scanner *tokenizer.Scanner, target inlineAppender, tok *to
 
 // parseEmphasis parses emphasis content after an opening delimiter (_ or *)
 // Now supports nested inline formatting (strong, code, links, etc.)
-func parseEmphasis(scanner *tokenizer.Scanner, delimiter tokenizer.TokenKind) ast.Node {
+func parseEmphasis(scanner tokenReader, delimiter tokenizer.TokenKind) ast.Node {
 	em := NewEmphasis()
 
 	// Read tokens until closing delimiter or end of paragraph
@@ -445,7 +419,7 @@ func parseEmphasis(scanner *tokenizer.Scanner, delimiter tokenizer.TokenKind) as
 
 // parseStrong parses strong content after opening double delimiter (__ or **)
 // Now supports nested inline formatting (emphasis, code, links, etc.)
-func parseStrong(scanner *tokenizer.Scanner, delimiter tokenizer.TokenKind) ast.Node {
+func parseStrong(scanner tokenReader, delimiter tokenizer.TokenKind) ast.Node {
 	s := NewStrong()
 	delimiterChar := "_"
 	if delimiter == tokenizer.Multiply {
@@ -542,7 +516,7 @@ func parseStrong(scanner *tokenizer.Scanner, delimiter tokenizer.TokenKind) ast.
 }
 
 // parseCode parses code content after an opening backtick
-func parseCode(scanner *tokenizer.Scanner) ast.Node {
+func parseCode(scanner tokenReader) ast.Node {
 	var content strings.Builder
 
 	// Read tokens until closing backtick or end of paragraph
@@ -567,7 +541,7 @@ func parseCode(scanner *tokenizer.Scanner) ast.Node {
 
 // parseStrikethrough parses strikethrough content after opening double tilde
 // Now supports nested inline formatting (emphasis, strong, code, links, etc.)
-func parseStrikethrough(scanner *tokenizer.Scanner) ast.Node {
+func parseStrikethrough(scanner tokenReader) ast.Node {
 	s := NewStrikethrough()
 
 	// Read tokens until closing double tilde or end of paragraph
@@ -598,7 +572,7 @@ func parseStrikethrough(scanner *tokenizer.Scanner) ast.Node {
 
 // parseLink parses a link after an opening square bracket [text](url)
 // Now supports inline formatting within the link text (emphasis, strong, code, etc.)
-func parseLink(scanner *tokenizer.Scanner) ast.Node {
+func parseLink(scanner tokenReader) ast.Node {
 	// First, collect the raw text to handle error cases
 	var textBuilder strings.Builder
 	var linkTextNodes []ast.Node
@@ -663,8 +637,228 @@ func (c *nodeCollector) Append(node ast.Node) {
 	c.nodes = append(c.nodes, node)
 }
 
+type sliceTokenReader struct {
+	tokens []*tokenizer.Token
+	index  int
+	eof    *tokenizer.Token
+}
+
+func (r *sliceTokenReader) Peak() *tokenizer.Token {
+	if r.index >= len(r.tokens) {
+		if r.eof == nil {
+			r.eof = tokenizer.NewToken(tokenizer.EOF, "", tokenizer.Pos{})
+		}
+		return r.eof
+	}
+	return r.tokens[r.index]
+}
+
+func (r *sliceTokenReader) Next() *tokenizer.Token {
+	tok := r.Peak()
+	if tok.Kind != tokenizer.EOF {
+		r.index++
+	}
+	return tok
+}
+
+func parseTable(scanner *tokenizer.Scanner, first *tokenizer.Token) ast.Node {
+	line := readLineTokens(scanner, first)
+	row := parseTableRow(line)
+	if row == nil {
+		return parseParagraphFromLineTokens(scanner, line)
+	}
+	consumeLineBreak(scanner)
+
+	if scanner.Peak().Kind != tokenizer.Pipe {
+		return parseParagraphAfterConsumedLine(scanner, line)
+	}
+
+	table := NewTable()
+	nextLine := readLineTokens(scanner, scanner.Next())
+	if isTableSeparatorLine(nextLine) {
+		table.SetHeader(NewTableHeaderFromRow(row))
+		consumeLineBreak(scanner)
+	} else if nextRow := parseTableRow(nextLine); nextRow != nil {
+		table.Append(row)
+		table.Append(nextRow)
+		consumeLineBreak(scanner)
+	} else {
+		return parseParagraphFromConsumedLines(scanner, line, nextLine)
+	}
+
+	for scanner.Peak().Kind == tokenizer.Pipe {
+		line = readLineTokens(scanner, scanner.Next())
+		nextRow := parseTableRow(line)
+		if nextRow == nil {
+			break
+		}
+		table.Append(nextRow)
+		consumeLineBreak(scanner)
+	}
+
+	return table
+}
+
+func parseParagraphFromLineTokens(scanner *tokenizer.Scanner, tokens []*tokenizer.Token) ast.Node {
+	para := NewParagraph()
+	appendInlineTokens(para, tokens)
+	parseParagraphRemainder(scanner, para)
+	return para
+}
+
+func parseParagraphAfterConsumedLine(scanner *tokenizer.Scanner, tokens []*tokenizer.Token) ast.Node {
+	para := NewParagraph()
+	appendInlineTokens(para, tokens)
+	if next := scanner.Peak(); next.Kind != tokenizer.EOF && next.Kind != tokenizer.Newline {
+		para.Append(NewText(" "))
+	}
+	parseParagraphRemainder(scanner, para)
+	return para
+}
+
+func parseParagraphFromConsumedLines(scanner *tokenizer.Scanner, lines ...[]*tokenizer.Token) ast.Node {
+	para := NewParagraph()
+	for i, line := range lines {
+		if i > 0 {
+			para.Append(NewText(" "))
+		}
+		appendInlineTokens(para, line)
+	}
+	parseParagraphRemainder(scanner, para)
+	return para
+}
+
+func parseParagraphRemainder(scanner *tokenizer.Scanner, para *Paragraph) {
+	for {
+		next := scanner.Peak()
+		if next.Kind == tokenizer.EOF {
+			break
+		}
+		if next.Kind == tokenizer.Newline {
+			scanner.Next()
+			peek := scanner.Peak()
+			if peek.Kind == tokenizer.Newline || peek.Kind == tokenizer.EOF {
+				break
+			}
+			para.Append(NewText(" "))
+			continue
+		}
+		parseInlineToken(scanner, para, scanner.Next(), inlineStopAtBlankLine, tokenizer.EOF)
+	}
+}
+
+func appendInlineTokens(target inlineAppender, tokens []*tokenizer.Token) {
+	reader := &sliceTokenReader{tokens: tokens}
+	for {
+		tok := reader.Next()
+		if tok.Kind == tokenizer.EOF {
+			break
+		}
+		parseInlineToken(reader, target, tok, inlineStopAtBlankLine, tokenizer.EOF)
+	}
+}
+
+func readLineTokens(scanner *tokenizer.Scanner, first *tokenizer.Token) []*tokenizer.Token {
+	tokens := []*tokenizer.Token{first}
+	for {
+		next := scanner.Peak()
+		if next.Kind == tokenizer.Newline || next.Kind == tokenizer.EOF {
+			break
+		}
+		tokens = append(tokens, scanner.Next())
+	}
+	return tokens
+}
+
+func consumeLineBreak(scanner *tokenizer.Scanner) {
+	if scanner.Peak().Kind == tokenizer.Newline {
+		scanner.Next()
+	}
+}
+
+func parseTableRow(tokens []*tokenizer.Token) *TableRow {
+	segments, ok := splitTableLine(tokens)
+	if !ok {
+		return nil
+	}
+	row := NewTableRow()
+	for _, segment := range segments {
+		cell := NewTableCell()
+		appendInlineTokens(cell, trimSpaceTokens(segment))
+		row.Append(cell)
+	}
+	return row
+}
+
+func splitTableLine(tokens []*tokenizer.Token) ([][]*tokenizer.Token, bool) {
+	if len(tokens) == 0 || tokens[0].Kind != tokenizer.Pipe {
+		return nil, false
+	}
+	segments := make([][]*tokenizer.Token, 0)
+	current := make([]*tokenizer.Token, 0)
+	for _, tok := range tokens {
+		if tok.Kind == tokenizer.Pipe {
+			segments = append(segments, current)
+			current = make([]*tokenizer.Token, 0)
+			continue
+		}
+		current = append(current, tok)
+	}
+	segments = append(segments, current)
+	if len(segments) < 3 {
+		return nil, false
+	}
+	segments = segments[1:]
+	if tokens[len(tokens)-1].Kind == tokenizer.Pipe {
+		segments = segments[:len(segments)-1]
+	}
+	if len(segments) == 0 {
+		return nil, false
+	}
+	return segments, true
+}
+
+func isTableSeparatorLine(tokens []*tokenizer.Token) bool {
+	segments, ok := splitTableLine(tokens)
+	if !ok {
+		return false
+	}
+	for _, segment := range segments {
+		segment = trimSpaceTokens(segment)
+		if len(segment) == 0 {
+			return false
+		}
+		if segment[0].Kind == tokenizer.Colon {
+			segment = segment[1:]
+		}
+		if len(segment) > 0 && segment[len(segment)-1].Kind == tokenizer.Colon {
+			segment = segment[:len(segment)-1]
+		}
+		if len(segment) < 3 {
+			return false
+		}
+		for _, tok := range segment {
+			if tok.Kind != tokenizer.Minus {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func trimSpaceTokens(tokens []*tokenizer.Token) []*tokenizer.Token {
+	start, end := 0, len(tokens)
+	for start < end && tokens[start].Kind == tokenizer.Space {
+		start++
+	}
+	for end > start && tokens[end-1].Kind == tokenizer.Space {
+		end--
+	}
+	return tokens[start:end]
+}
+
 // parseAutolink parses an autolink after an opening angle bracket <url>
-func parseAutolink(scanner *tokenizer.Scanner) ast.Node {
+func parseAutolink(scanner tokenReader) ast.Node {
 	var urlBuilder strings.Builder
 
 	// Read URL until closing angle bracket >
@@ -690,7 +884,7 @@ func parseAutolink(scanner *tokenizer.Scanner) ast.Node {
 
 // parseImage parses an image after ![ has been detected
 // The ! and [ have already been consumed.
-func parseImage(scanner *tokenizer.Scanner) ast.Node {
+func parseImage(scanner tokenReader) ast.Node {
 	var altBuilder strings.Builder
 
 	// Read alt text until closing bracket ]

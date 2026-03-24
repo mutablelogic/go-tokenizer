@@ -89,6 +89,14 @@ func (r *Renderer) renderNode(node ast.Node, depth int) {
 		r.renderLink(n, depth)
 	case *markdown.Image:
 		r.renderImage(n)
+	case *markdown.Table:
+		r.renderTable(n, depth)
+	case *markdown.TableHeader:
+		r.renderTableHeader(n, depth)
+	case *markdown.TableRow:
+		r.renderTableRow(n, depth)
+	case *markdown.TableCell:
+		r.renderTableCell(n, depth)
 	case *markdown.Blockquote:
 		r.renderBlockquote(n, depth)
 	case *markdown.List:
@@ -204,6 +212,71 @@ func (r *Renderer) renderImage(n *markdown.Image) {
 	r.writef("<img src=\"%s\" alt=\"%s\"/>",
 		html.EscapeString(n.URL()),
 		html.EscapeString(n.Alt()))
+}
+
+func (r *Renderer) renderTable(n *markdown.Table, depth int) {
+	r.writeIndent(depth)
+	r.write("<table>")
+	r.writeNewline()
+	if n.Header() != nil {
+		r.renderTableHeader(n.Header(), depth+1)
+	}
+	if rows := n.Rows(); len(rows) > 0 {
+		r.writeIndent(depth + 1)
+		r.write("<tbody>")
+		r.writeNewline()
+		for _, row := range rows {
+			r.renderNode(row, depth+2)
+		}
+		r.writeIndent(depth + 1)
+		r.write("</tbody>")
+		r.writeNewline()
+	}
+	r.writeIndent(depth)
+	r.write("</table>")
+	r.writeNewline()
+}
+
+func (r *Renderer) renderTableHeader(n *markdown.TableHeader, depth int) {
+	r.writeIndent(depth)
+	r.write("<thead>")
+	r.writeNewline()
+	r.writeIndent(depth + 1)
+	r.write("<tr>")
+	for _, cell := range n.Children() {
+		r.write("<th>")
+		if tableCell, ok := cell.(*markdown.TableCell); ok {
+			r.renderChildren(tableCell.Children(), depth+2)
+		} else {
+			r.renderNode(cell, depth+2)
+		}
+		r.write("</th>")
+	}
+	r.write("</tr>")
+	r.writeNewline()
+	r.writeIndent(depth)
+	r.write("</thead>")
+	r.writeNewline()
+}
+
+func (r *Renderer) renderTableRow(n *markdown.TableRow, depth int) {
+	r.writeIndent(depth)
+	r.write("<tr>")
+	for _, cell := range n.Children() {
+		r.write("<td>")
+		if tableCell, ok := cell.(*markdown.TableCell); ok {
+			r.renderChildren(tableCell.Children(), depth+1)
+		} else {
+			r.renderNode(cell, depth+1)
+		}
+		r.write("</td>")
+	}
+	r.write("</tr>")
+	r.writeNewline()
+}
+
+func (r *Renderer) renderTableCell(n *markdown.TableCell, depth int) {
+	r.renderChildren(n.Children(), depth)
 }
 
 func (r *Renderer) renderBlockquote(n *markdown.Blockquote, depth int) {

@@ -24,6 +24,7 @@ func Test_Markdown_001(t *testing.T) {
 		{"strong", "**bold** and __also bold__"},
 		{"code inline", "Use `code` here"},
 		{"link", "[link text](http://example.com)"},
+		{"table", "| Head | Value |\n| --- | --- |\n| One | 1 |"},
 		{"list", "- item 1\n- item 2\n- item 3"},
 	}
 
