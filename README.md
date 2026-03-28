@@ -116,6 +116,7 @@ scanner := tokenizer.NewScanner(r, pos,
     tokenizer.BlockComment |     // /* */ style comments
     tokenizer.NewlineToken |     // Emit newlines as separate tokens
     tokenizer.UnderscoreToken |  // Emit underscores as separate tokens
+    tokenizer.HyphenIdentToken | // Allow hyphenated identifiers like X-ORIGIN
     tokenizer.NumberFloatToken,  // Parse floating point numbers
 )
 ```

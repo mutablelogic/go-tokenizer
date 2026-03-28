@@ -42,6 +42,10 @@ const (
 	// DoubleQuoteToken emits double quotes as separate tokens instead of parsing
 	// double-quoted strings.
 	DoubleQuoteToken
+
+	// HyphenIdentToken allows identifiers to include hyphens (e.g., "hello-world") instead
+	// of treating hyphens as separate tokens.
+	HyphenIdentToken
 )
 
 // Scanner represents a lexical scanner.
@@ -372,13 +376,17 @@ func (s *Scanner) scanIdent() *Token {
 	// Read every subsequent ident character into the buffer.
 	// Non-ident characters and EOF will cause the loop to exit.
 	// Underscores are only included if UnderscoreToken feature is disabled.
+	// Hyphens are only included if HyphenIdentToken is enabled.
 	for {
 		if ch := s.read(); ch == eof {
 			break
 		} else if ch == '_' && s.hasFeature(UnderscoreToken) {
 			s.unread()
 			break
-		} else if !unicode.IsLetter(ch) && !unicode.IsDigit(ch) && ch != '_' {
+		} else if ch == '-' && !s.hasFeature(HyphenIdentToken) {
+			s.unread()
+			break
+		} else if !unicode.IsLetter(ch) && !unicode.IsDigit(ch) && ch != '_' && !(ch == '-' && s.hasFeature(HyphenIdentToken)) {
 			s.unread()
 			break
 		} else {
