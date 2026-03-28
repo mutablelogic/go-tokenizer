@@ -705,6 +705,35 @@ func Test_Scanner_019(t *testing.T) {
 }
 
 func Test_Scanner_020(t *testing.T) {
+	// Test HyphenIdentToken feature flag
+	tests := []struct {
+		in       string
+		features tokenizer.Feature
+		expected string
+		values   []string
+	}{
+		{"X-ORIGIN", tokenizer.HyphenIdentToken, "Ident", []string{"X-ORIGIN"}},
+		{"NO-USER-MODIFICATION", tokenizer.HyphenIdentToken, "Ident", []string{"NO-USER-MODIFICATION"}},
+		{"SINGLE-VALUE", tokenizer.HyphenIdentToken, "Ident", []string{"SINGLE-VALUE"}},
+		{"hello-world", tokenizer.HyphenIdentToken, "Ident", []string{"hello-world"}},
+		{"X-ORIGIN", 0, "Ident Minus Ident", []string{"X", "-", "ORIGIN"}},
+		{"hello-world", 0, "Ident Minus Ident", []string{"hello", "-", "world"}},
+		{"hello-world_test", tokenizer.HyphenIdentToken, "Ident", []string{"hello-world_test"}},
+		{"hello-world_test", tokenizer.HyphenIdentToken | tokenizer.UnderscoreToken, "Ident Underscore Ident", []string{"hello-world", "_", "test"}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.in, func(t *testing.T) {
+			assert := assert.New(t)
+			tokens, err := tokenizer.NewScanner(strings.NewReader(test.in), tokenizer.Pos{}, test.features).Tokens()
+			assert.NoError(err)
+			assert.Equal(test.expected, toTokenString(tokens))
+			assert.Equal(test.values, toTokenValues(tokens))
+		})
+	}
+}
+
+func Test_Scanner_021(t *testing.T) {
 	// Test quote token feature flags
 	tests := []struct {
 		in       string
@@ -731,7 +760,7 @@ func Test_Scanner_020(t *testing.T) {
 	}
 }
 
-func Test_Scanner_021(t *testing.T) {
+func Test_Scanner_022(t *testing.T) {
 	assert := assert.New(t)
 	scanner := tokenizer.NewScanner(strings.NewReader(`"unterminated`), tokenizer.Pos{})
 
